@@ -62,7 +62,7 @@ Install k6 using the instructions for your operating system from the [official k
 .\.venv\Scripts\python.exe scripts/validate_environment.py
 ```
 
-The validator checks Python imports, uv, Docker Engine, Compose, k6, and both lock artifacts.
+The validator checks Python imports, Docker Engine, Compose, and k6. It requires uv only when the lock artifacts still need to be generated.
 
 ## Launch one framework manually
 
@@ -96,7 +96,7 @@ Record the plan and database image/version with any publication artifact. The ru
 Tests need no production database or external service. The database endpoint is checked in its explicit no-database state, while the query itself is tested against a small fake async pool.
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest -q
+.\.venv\Scripts\python.exe -m pytest -q --basetemp test-tmp -p no:cacheprovider
 ```
 
 The tests cover required routes, equivalent JSON and error responses, schema rejection, CPU determinism, concurrent non-blocking I/O, parameterized query behavior, runner configuration, failure recording, and result-folder uniqueness. Tests have not yet been executed in the current environment.
