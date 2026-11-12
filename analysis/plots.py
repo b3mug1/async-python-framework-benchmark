@@ -64,6 +64,18 @@ def empty_figure(output_root: Path, stem: str, title: str, ylabel: str) -> None:
     save_figure(figure, output_root, stem)
 
 
+def annotate_no_runs(axis: plt.Axes, y_position: float = 0.5) -> None:
+    axis.text(
+        0.5,
+        y_position,
+        "No completed runs",
+        ha="center",
+        va="center",
+        transform=axis.transAxes,
+        color="#555555",
+    )
+
+
 def workload_panel_figure(
     frame: pd.DataFrame,
     output_root: Path,
@@ -81,6 +93,7 @@ def workload_panel_figure(
     for index, workload in enumerate(WORKLOADS):
         axis = axes_flat[index]
         subset = frame[frame["workload"] == workload]
+        plotted = False
         for framework in FRAMEWORKS:
             group = subset[subset["framework"] == framework]
             points = []
@@ -103,10 +116,13 @@ def workload_panel_figure(
                 capsize=3,
                 label=framework,
             )
+            plotted = True
         axis.set_title(workload.replace("_", " ").title())
         axis.set_xlabel("Concurrency (virtual users)")
         axis.set_ylabel(ylabel)
         axis.grid(True, alpha=0.25)
+        if not plotted:
+            annotate_no_runs(axis)
     axes_flat[-1].axis("off")
     handles, labels = [], []
     for axis in axes_flat:
@@ -116,9 +132,16 @@ def workload_panel_figure(
                 handles.append(handle)
                 labels.append(label)
     if handles:
-        figure.legend(handles, labels, loc="upper center", ncol=3, frameon=False)
-    figure.suptitle(title, y=1.02)
-    figure.tight_layout()
+        figure.legend(
+            handles,
+            labels,
+            loc="upper center",
+            bbox_to_anchor=(0.5, 0.95),
+            ncol=3,
+            frameon=False,
+        )
+    figure.suptitle(title, y=0.985)
+    figure.tight_layout(rect=(0, 0, 1, 0.88 if handles else 0.92))
     save_figure(figure, output_root, stem)
 
 
@@ -160,8 +183,8 @@ def resource_figure(
         axis.set_ylabel(ylabel)
         axis.grid(axis="y", alpha=0.25)
     axes_flat[-1].axis("off")
-    figure.suptitle(title + " (application container)", y=1.02)
-    figure.tight_layout()
+    figure.suptitle(title + " (application container)", y=0.985)
+    figure.tight_layout(rect=(0, 0, 1, 0.92))
     save_figure(figure, output_root, stem)
 
 
@@ -175,6 +198,7 @@ def relative_throughput_figure(frame: pd.DataFrame, output_root: Path) -> None:
     for index, workload in enumerate(WORKLOADS):
         axis = axes_flat[index]
         subset = frame[frame["workload"] == workload]
+        plotted = False
         for framework in FRAMEWORKS:
             group = subset[subset["framework"] == framework]
             points = []
@@ -188,11 +212,14 @@ def relative_throughput_figure(frame: pd.DataFrame, output_root: Path) -> None:
             if points:
                 x, y = zip(*points, strict=True)
                 axis.plot(x, y, color=COLORS[framework], marker=MARKERS[framework], label=framework)
+                plotted = True
         axis.axhline(100, color="#555555", linestyle="--", linewidth=1)
         axis.set_title(workload.replace("_", " ").title())
         axis.set_xlabel("Concurrency (virtual users)")
         axis.set_ylabel("Requests/s (FastAPI = 100%)")
         axis.grid(True, alpha=0.25)
+        if not plotted:
+            annotate_no_runs(axis, y_position=0.72)
     axes_flat[-1].axis("off")
     handles, labels = [], []
     for axis in axes_flat:
@@ -202,9 +229,16 @@ def relative_throughput_figure(frame: pd.DataFrame, output_root: Path) -> None:
                 handles.append(handle)
                 labels.append(label)
     if handles:
-        figure.legend(handles, labels, loc="upper center", ncol=3, frameon=False)
-    figure.suptitle("Framework throughput relative to the FastAPI baseline", y=1.02)
-    figure.tight_layout()
+        figure.legend(
+            handles,
+            labels,
+            loc="upper center",
+            bbox_to_anchor=(0.5, 0.95),
+            ncol=3,
+            frameon=False,
+        )
+    figure.suptitle("Framework throughput relative to the FastAPI baseline", y=0.985)
+    figure.tight_layout(rect=(0, 0, 1, 0.88 if handles else 0.92))
     save_figure(figure, output_root, stem)
 
 

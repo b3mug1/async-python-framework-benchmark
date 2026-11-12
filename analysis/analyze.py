@@ -9,6 +9,7 @@ import traceback
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
 from analysis.statistics import compare_frameworks, summarize_runs
@@ -29,6 +30,7 @@ RUN_COLUMNS = [
     "median_latency_ms",
     "p95_latency_ms",
     "p99_latency_ms",
+    "p99_source",
     "mean_cpu_percent",
     "mean_memory_mib",
     "max_memory_mib",
@@ -86,6 +88,37 @@ def read_resource_summary(path: Path) -> dict[str, Any]:
     return result
 
 
+def read_k6_metric(summary: dict[str, Any], name: str, *, required: bool = True) -> dict[str, Any]:
+    metrics = summary.get("metrics", {})
+    metric = metrics.get(name) if isinstance(metrics, dict) else None
+    if not isinstance(metric, dict):
+        if required:
+            raise KeyError(f"k6 summary is missing metric {name!r}")
+        return {}
+    values = metric.get("values")
+    return values if isinstance(values, dict) else metric
+
+
+def percentile_from_k6_raw(path: Path, metric_name: str, percentile: float) -> float | None:
+    if not path.is_file():
+        return None
+    samples: list[float] = []
+    with path.open(encoding="utf-8") as source:
+        for line in source:
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if event.get("type") != "Point" or event.get("metric") != metric_name:
+                continue
+            value = event.get("data", {}).get("value")
+            if isinstance(value, (int, float)) and np.isfinite(value):
+                samples.append(float(value))
+    if not samples:
+        return None
+    return float(np.percentile(np.asarray(samples), percentile, method="linear"))
+
+
 def collect_results(results_root: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, str]]]:
     run_rows: list[dict[str, Any]] = []
     failed_rows: list[dict[str, Any]] = []
@@ -119,11 +152,19 @@ def collect_results(results_root: Path) -> tuple[list[dict[str, Any]], list[dict
                     failed_rows.append(failed_row)
                     continue
                 summary = json.loads((metadata_path.parent / "k6_summary.json").read_text(encoding="utf-8"))
-                metrics = summary["metrics"]
-                request_values = metrics["http_reqs"]["values"]
-                duration_values = metrics["http_req_duration"]["values"]
-                check_values = metrics["checks"]["values"]
-                http_failed = metrics["http_req_failed"]["values"]
+                request_values = read_k6_metric(summary, "http_reqs")
+                duration_values = read_k6_metric(summary, "http_req_duration")
+                check_values = read_k6_metric(summary, "checks")
+                http_failed = read_k6_metric(summary, "http_req_failed")
+                p99_latency = duration_values.get("p(99)")
+                p99_source = "k6_summary"
+                if p99_latency is None:
+                    p99_latency = percentile_from_k6_raw(
+                        metadata_path.parent / "k6_raw.json", "http_req_duration", 99
+                    )
+                    p99_source = "k6_raw_empirical_linear"
+                if p99_latency is None:
+                    raise KeyError("p99 is missing from the k6 summary and raw request samples")
                 row: dict[str, Any] = {
                     "experiment_id": metadata.get("experiment_id", metadata_path.parent.name),
                     "timestamp_utc": metadata.get("timestamp_utc"),
@@ -134,12 +175,13 @@ def collect_results(results_root: Path) -> tuple[list[dict[str, Any]], list[dict
                     "total_requests": int(request_values["count"]),
                     "successful_requests": int(check_values["passes"]),
                     "failed_requests": int(request_values["count"] - check_values["passes"]),
-                    "http_failed_rate": float(http_failed.get("rate", 0.0)),
+                    "http_failed_rate": float(http_failed.get("rate", http_failed.get("value", 0.0))),
                     "requests_per_second": float(request_values["rate"]),
                     "mean_latency_ms": float(duration_values["avg"]),
                     "median_latency_ms": float(duration_values["med"]),
                     "p95_latency_ms": float(duration_values["p(95)"]),
-                    "p99_latency_ms": float(duration_values["p(99)"]),
+                    "p99_latency_ms": float(p99_latency),
+                    "p99_source": p99_source,
                 }
                 row.update(read_resource_summary(metadata_path.parent / "resource_metrics.csv"))
                 row["load_generator_saturation_suspected"] = bool(
@@ -159,22 +201,31 @@ def collect_results(results_root: Path) -> tuple[list[dict[str, Any]], list[dict
 
 def read_k6_summary(path: Path) -> dict[str, Any]:
     summary = json.loads(path.read_text(encoding="utf-8"))
-    metrics = summary["metrics"]
-    request_values = metrics["http_reqs"]["values"]
-    duration_values = metrics["http_req_duration"]["values"]
-    check_values = metrics["checks"]["values"]
-    http_failed = metrics["http_req_failed"]["values"]
-    total = int(request_values["count"])
-    passed = int(check_values["passes"])
-    return {
-        "total_requests": total,
-        "successful_requests": passed,
-        "failed_requests": total - passed,
-        "http_failed_rate": float(http_failed.get("rate", 0.0)),
-        "requests_per_second": float(request_values["rate"]),
-        "p95_latency_ms": float(duration_values["p(95)"]),
-        "p99_latency_ms": float(duration_values["p(99)"]),
-    }
+    request_values = read_k6_metric(summary, "http_reqs", required=False)
+    duration_values = read_k6_metric(summary, "http_req_duration", required=False)
+    check_values = read_k6_metric(summary, "checks", required=False)
+    http_failed = read_k6_metric(summary, "http_req_failed", required=False)
+    result: dict[str, Any] = {}
+    total = request_values.get("count")
+    passed = check_values.get("passes")
+    if total is not None:
+        result["total_requests"] = int(total)
+    if passed is not None:
+        result["successful_requests"] = int(passed)
+    if total is not None and passed is not None:
+        result["failed_requests"] = max(
+            int(total) - int(passed), int(check_values.get("fails", 0))
+        )
+    failed_rate = http_failed.get("rate", http_failed.get("value"))
+    if failed_rate is not None:
+        result["http_failed_rate"] = float(failed_rate)
+    if "rate" in request_values:
+        result["requests_per_second"] = float(request_values["rate"])
+    if "p(95)" in duration_values:
+        result["p95_latency_ms"] = float(duration_values["p(95)"])
+    if "p(99)" in duration_values:
+        result["p99_latency_ms"] = float(duration_values["p(99)"])
+    return result
 
 
 def write_csv(path: Path, rows: list[dict[str, Any]], columns: list[str]) -> None:

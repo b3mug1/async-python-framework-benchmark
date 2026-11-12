@@ -33,6 +33,7 @@ from experiments.metadata import (
     collect_host_metadata,
     collect_host_dependency_versions,
     git_commit,
+    git_worktree_clean,
     parse_application_metadata,
     utc_now,
 )
@@ -376,15 +377,42 @@ def recover_interrupted(raw_root: Path, failed_root: Path) -> None:
             shutil.move(str(metadata_path.parent), str(destination))
 
 
-def metrics_from_summary(path: Path) -> dict[str, Any]:
+def percentile_from_k6_raw(path: Path, metric_name: str, percentile: float) -> float | None:
+    if not path.is_file():
+        return None
+    samples: list[float] = []
+    with path.open(encoding="utf-8") as source:
+        for line in source:
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if event.get("type") != "Point" or event.get("metric") != metric_name:
+                continue
+            value = event.get("data", {}).get("value")
+            if isinstance(value, (int, float)) and math.isfinite(value):
+                samples.append(float(value))
+    if not samples:
+        return None
+    samples.sort()
+    position = (percentile / 100) * (len(samples) - 1)
+    lower = math.floor(position)
+    upper = math.ceil(position)
+    return samples[lower] + (samples[upper] - samples[lower]) * (position - lower)
+
+
+def metrics_from_summary(path: Path, raw_path: Path | None = None) -> dict[str, Any]:
     summary = json.loads(path.read_text(encoding="utf-8"))
     metrics = summary.get("metrics", {})
 
     def values(name: str) -> dict[str, Any]:
         metric = metrics.get(name)
-        if not isinstance(metric, dict) or not isinstance(metric.get("values"), dict):
+        if not isinstance(metric, dict):
             raise ValueError(f"k6 summary is missing metric {name!r}")
-        return metric["values"]
+        nested_values = metric.get("values")
+        if isinstance(nested_values, dict):
+            return nested_values
+        return metric
 
     request_values = values("http_reqs")
     duration_values = values("http_req_duration")
@@ -393,7 +421,12 @@ def metrics_from_summary(path: Path) -> dict[str, Any]:
     total = int(request_values.get("count", 0))
     successful_checks = int(check_values.get("passes", 0))
     failed_checks = int(check_values.get("fails", 0))
-    failed_http = float(failed_values.get("rate", 0.0))
+    failed_http = float(failed_values.get("rate", failed_values.get("value", 0.0)))
+    p99_latency = duration_values.get("p(99)")
+    p99_source = "k6_summary"
+    if p99_latency is None and raw_path is not None:
+        p99_latency = percentile_from_k6_raw(raw_path, "http_req_duration", 99)
+        p99_source = "k6_raw_empirical_linear"
     return {
         "total_requests": total,
         "successful_requests": successful_checks,
@@ -403,7 +436,8 @@ def metrics_from_summary(path: Path) -> dict[str, Any]:
         "mean_latency_ms": float(duration_values.get("avg", 0.0)),
         "median_latency_ms": float(duration_values.get("med", 0.0)),
         "p95_latency_ms": float(duration_values.get("p(95)", 0.0)),
-        "p99_latency_ms": float(duration_values.get("p(99)", 0.0)),
+        "p99_latency_ms": float(p99_latency) if p99_latency is not None else None,
+        "p99_source": p99_source if p99_latency is not None else None,
         "check_failures": failed_checks,
     }
 
@@ -569,6 +603,7 @@ def run_one_task(
         "random_seed": config.random_seed,
         "status": "running",
         "git_commit": git_commit(project_root),
+        "git_worktree_clean": git_worktree_clean(project_root),
         "host": host_metadata,
         "host_dependency_versions": collect_host_dependency_versions(),
         "load_generator": tool_versions,
@@ -670,7 +705,7 @@ def run_one_task(
             if monitor_errors:
                 raise RuntimeError("Resource collection failed: " + "; ".join(monitor_errors))
 
-            metrics = metrics_from_summary(measurement_summary)
+            metrics = metrics_from_summary(measurement_summary, raw_path)
             metadata["metrics"] = metrics
             metadata["resource_summary"] = monitor_summary(experiment_dir / "resource_metrics.csv")
             resource = metadata["resource_summary"]
