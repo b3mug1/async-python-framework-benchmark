@@ -1,3 +1,5 @@
+import { check } from "k6";
+
 export const BASE_URL = __ENV.BASE_URL || "http://127.0.0.1:8000";
 
 export function makeOptions() {
@@ -12,6 +14,7 @@ export function makeOptions() {
     },
     discardResponseBodies: false,
     noConnectionReuse: false,
+    summaryTrendStats: ["avg", "min", "med", "max", "p(90)", "p(95)", "p(99)"],
   };
 }
 

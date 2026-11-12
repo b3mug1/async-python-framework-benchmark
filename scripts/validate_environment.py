@@ -44,21 +44,32 @@ def main() -> int:
         print(f"Python package {module}: {'available' if available else 'missing'}")
         if not available:
             issues.append(f"Install project dependencies; missing import {module}.")
-    for command in (
-        ["uv", "--version"],
-        ["docker", "compose", "version"],
-        ["docker", "info"],
-        ["k6", "version"],
-    ):
+    missing_lock_artifacts = [
+        name
+        for name in ("uv.lock", "requirements-runtime.lock.txt")
+        if not (root / name).is_file()
+    ]
+    if missing_lock_artifacts:
+        for artifact in missing_lock_artifacts:
+            issues.append(f"The reproducibility artifact {artifact} is missing.")
+        commands = [["uv", "--version"]]
+    else:
+        print("Dependency lock artifacts: available")
+        commands = []
+    commands.extend(
+        [
+            ["docker", "compose", "version"],
+            ["docker", "info"],
+            ["k6", "version"],
+        ]
+    )
+    for command in commands:
         available, detail = check_command(command, root)
         print(f"{' '.join(command)}: {'available' if available else 'unavailable'} ({detail})")
         if not available:
             issues.append(f"Required tool is unavailable: {' '.join(command)}")
     if not shutil.which("git"):
         print("git: unavailable (commit metadata will be null)")
-    for lock_artifact in ("uv.lock", "requirements-runtime.lock.txt"):
-        if not (root / lock_artifact).is_file():
-            issues.append(f"The reproducibility artifact {lock_artifact} is missing.")
     if issues:
         print("\nEnvironment needs attention:")
         for issue in issues:

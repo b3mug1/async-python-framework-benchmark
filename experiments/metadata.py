@@ -42,6 +42,21 @@ def git_commit(project_root: Path) -> str | None:
     return value or None
 
 
+def git_worktree_clean(project_root: Path) -> bool | None:
+    try:
+        result = subprocess.run(
+            ["git", "status", "--porcelain", "--untracked-files=normal"],
+            cwd=project_root,
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return not result.stdout.strip()
+
+
 def collect_host_metadata() -> dict[str, Any]:
     cpu_model = platform.processor() or None
     if sys.platform == "win32":
