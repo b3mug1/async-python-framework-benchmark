@@ -15,4 +15,5 @@ results/processed/*
 !results/processed/.gitkeep
 results/figures/*
 !results/figures/.gitkeep
+results/*.log
 experiments/.runner.lock
