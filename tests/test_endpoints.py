@@ -68,7 +68,7 @@ async def open_client(framework: Framework) -> AsyncIterator[RequestFunction]:
         try:
             yield request
         finally:
-            await client.close()
+            await client.aclose()
 
 
 @pytest.mark.parametrize("framework", FRAMEWORKS)

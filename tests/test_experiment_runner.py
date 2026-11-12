@@ -52,6 +52,18 @@ def summary() -> dict[str, Any]:
     }
 
 
+def flat_summary() -> dict[str, Any]:
+    """Model the flat metric objects emitted by current k6 summary exports."""
+    return {
+        "metrics": {
+            "http_reqs": {"count": 42, "rate": 21.0},
+            "http_req_duration": {"avg": 10.0, "med": 9.0, "p(95)": 20.0, "p(99)": 25.0},
+            "checks": {"passes": 42, "fails": 0, "value": 1.0},
+            "http_req_failed": {"passes": 0, "fails": 42, "value": 0.0},
+        }
+    }
+
+
 def test_config_is_validated_and_task_count_matches_full_design() -> None:
     config = runner.load_config(Path(__file__).parents[1] / "experiments" / "experiment_config.yaml")
     tasks = runner.build_tasks(config, pilot=False, selected_frameworks=None)
@@ -74,6 +86,42 @@ def test_k6_summary_uses_run_level_metrics(tmp_path: Path) -> None:
     assert metrics["p99_latency_ms"] == 25.0
 
 
+def test_k6_flat_summary_format_is_supported(tmp_path: Path) -> None:
+    path = tmp_path / "summary.json"
+    path.write_text(json.dumps(flat_summary()), encoding="utf-8")
+    metrics = runner.metrics_from_summary(path)
+    assert metrics["total_requests"] == 42
+    assert metrics["successful_requests"] == 42
+    assert metrics["requests_per_second"] == 21.0
+    assert metrics["http_failed_rate"] == 0.0
+
+
+def test_k6_p99_falls_back_to_raw_samples_when_summary_omits_it(tmp_path: Path) -> None:
+    summary_path = tmp_path / "summary.json"
+    summary_data = summary()
+    del summary_data["metrics"]["http_req_duration"]["values"]["p(99)"]
+    summary_path.write_text(json.dumps(summary_data), encoding="utf-8")
+    raw_path = tmp_path / "raw.json"
+    raw_path.write_text(
+        "\n".join(
+            json.dumps(
+                {
+                    "type": "Point",
+                    "metric": "http_req_duration",
+                    "data": {"value": value},
+                }
+            )
+            for value in [1, 2, 3, 4, 5]
+        ),
+        encoding="utf-8",
+    )
+
+    metrics = runner.metrics_from_summary(summary_path, raw_path)
+
+    assert metrics["p99_latency_ms"] == pytest.approx(4.96)
+    assert metrics["p99_source"] == "k6_raw_empirical_linear"
+
+
 def test_k6_command_configures_closed_loop_workload() -> None:
     command = runner.build_k6_command(
         script=Path("benchmarks/http.js"),
@@ -87,6 +135,7 @@ def test_k6_command_configures_closed_loop_workload() -> None:
     assert "DURATION=60s" in command
     script = (Path(__file__).parents[1] / "benchmarks" / "config.js").read_text(encoding="utf-8")
     assert 'executor: "constant-vus"' in script
+    assert '"p(99)"' in script
     assert "constant-arrival-rate" not in script
     cpu_command = runner.build_k6_command(
         script=Path("benchmarks/cpu_bound.js"),

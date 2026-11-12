@@ -4,11 +4,12 @@ import json
 from pathlib import Path
 
 import pandas as pd
+import pytest
 
-from analysis.analyze import analyze
+from analysis.analyze import analyze, collect_results
 from analysis.plots import generate_figures
 from analysis.statistics import compare_frameworks, holm_adjust, summarize_runs
-from tests.test_experiment_runner import summary
+from tests.test_experiment_runner import flat_summary, summary
 
 
 def test_statistics_use_independent_run_rows_as_units() -> None:
@@ -82,3 +83,101 @@ def test_failed_run_metrics_are_visible_without_entering_completed_analysis(tmp_
     assert len(completed) == 0
     assert failures.loc[0, "summary_source"] == "measurement"
     assert failures.loc[0, "failed_requests"] == 0
+
+
+def test_incomplete_failed_k6_summary_is_retained_without_analysis_error(tmp_path: Path) -> None:
+    failed = tmp_path / "results" / "failed" / "experiment_partial"
+    failed.mkdir(parents=True)
+    (failed / "metadata.json").write_text(
+        json.dumps(
+            {
+                "experiment_id": "experiment_partial",
+                "status": "failed",
+                "framework": "aiohttp",
+                "workload": "http",
+                "concurrency_vus": 1,
+                "repetition": 1,
+                "failure_reason": "test fixture only",
+            }
+        ),
+        encoding="utf-8",
+    )
+    (failed / "warmup_summary.json").write_text(json.dumps({"metrics": {}}), encoding="utf-8")
+
+    counts = analyze(tmp_path / "results")
+
+    failures = pd.read_csv(tmp_path / "results" / "processed" / "failed_experiments.csv")
+    assert counts == {"completed_runs": 0, "failed_or_incomplete_runs": 1, "analysis_errors": 0}
+    assert failures.loc[0, "status"] == "failed"
+    assert failures.loc[0, "summary_source"] == "warmup"
+    assert pd.isna(failures.loc[0, "total_requests"])
+
+
+def test_completed_analysis_reads_flat_k6_summary(tmp_path: Path) -> None:
+    run = tmp_path / "results" / "raw" / "experiment_flat"
+    run.mkdir(parents=True)
+    (run / "metadata.json").write_text(
+        json.dumps(
+            {
+                "experiment_id": "experiment_flat",
+                "timestamp_utc": "2026-11-12T12:00:00+00:00",
+                "status": "completed",
+                "framework": "fastapi",
+                "workload": "http",
+                "concurrency_vus": 1,
+                "repetition": 1,
+            }
+        ),
+        encoding="utf-8",
+    )
+    (run / "k6_summary.json").write_text(json.dumps(flat_summary()), encoding="utf-8")
+
+    completed, failed, errors = collect_results(tmp_path / "results")
+
+    assert len(completed) == 1
+    assert completed[0]["total_requests"] == 42
+    assert completed[0]["successful_requests"] == 42
+    assert completed[0]["http_failed_rate"] == 0.0
+    assert completed[0]["p99_latency_ms"] == 25.0
+    assert completed[0]["p99_source"] == "k6_summary"
+    assert failed == []
+    assert errors == []
+
+
+def test_p99_can_be_derived_from_saved_raw_k6_points(tmp_path: Path) -> None:
+    run = tmp_path / "results" / "raw" / "experiment_raw_p99"
+    run.mkdir(parents=True)
+    metadata = {
+        "experiment_id": "experiment_raw_p99",
+        "timestamp_utc": "2026-11-12T12:00:00+00:00",
+        "status": "completed",
+        "framework": "fastapi",
+        "workload": "http",
+        "concurrency_vus": 1,
+        "repetition": 1,
+    }
+    (run / "metadata.json").write_text(json.dumps(metadata), encoding="utf-8")
+    summary_without_p99 = flat_summary()
+    del summary_without_p99["metrics"]["http_req_duration"]["p(99)"]
+    (run / "k6_summary.json").write_text(json.dumps(summary_without_p99), encoding="utf-8")
+    (run / "k6_raw.json").write_text(
+        "".join(
+            json.dumps(
+                {
+                    "type": "Point",
+                    "metric": "http_req_duration",
+                    "data": {"value": value},
+                }
+            )
+            + "\n"
+            for value in range(1, 101)
+        ),
+        encoding="utf-8",
+    )
+
+    completed, failed, errors = collect_results(tmp_path / "results")
+
+    assert completed[0]["p99_latency_ms"] == pytest.approx(99.01)
+    assert completed[0]["p99_source"] == "k6_raw_empirical_linear"
+    assert failed == []
+    assert errors == []
