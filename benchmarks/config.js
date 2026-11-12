@@ -1,0 +1,22 @@
+export const BASE_URL = __ENV.BASE_URL || "http://127.0.0.1:8000";
+
+export function makeOptions() {
+  return {
+    scenarios: {
+      closed_loop_vus: {
+        executor: "constant-vus",
+        vus: Number(__ENV.VUS || 1),
+        duration: __ENV.DURATION || "60s",
+        gracefulStop: "5s",
+      },
+    },
+    discardResponseBodies: false,
+    noConnectionReuse: false,
+  };
+}
+
+export function checkResponse(response, valid) {
+  return check(response, {
+    "benchmark response is valid": () => valid(response),
+  });
+}
