@@ -119,5 +119,4 @@ if __name__ == "__main__":
         port=int(os.getenv("PORT", "8000")),
         access_log=None,
         print=None,
-        handle_signals=False,
     )

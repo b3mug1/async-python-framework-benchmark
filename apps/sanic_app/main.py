@@ -43,7 +43,7 @@ def create_app(name: str = "benchmark_sanic") -> Sanic:
         return _response(REQUEST_TOO_LARGE_PAYLOAD, status=413)
 
     @application.before_server_start
-    async def initialize(service: Sanic, _: Any) -> None:
+    async def initialize(service: Sanic) -> None:
         settings = Settings.from_env()
         service.ctx.settings = settings
         if settings.database_url:
@@ -54,7 +54,7 @@ def create_app(name: str = "benchmark_sanic") -> Sanic:
             )
 
     @application.after_server_stop
-    async def close_pool(service: Sanic, _: Any) -> None:
+    async def close_pool(service: Sanic) -> None:
         if service.ctx.db_pool is not None:
             await service.ctx.db_pool.close()
 
@@ -68,6 +68,8 @@ def create_app(name: str = "benchmark_sanic") -> Sanic:
 
     @application.post("/benchmark/json")
     async def benchmark_json(request: Request) -> Any:
+        if len(request.body) > MAX_REQUEST_BODY_BYTES:
+            return _response(REQUEST_TOO_LARGE_PAYLOAD, status=413)
         try:
             payload = json.loads(request.body)
         except (ValueError, UnicodeDecodeError):
