@@ -817,11 +817,27 @@ def build_tasks(config: RunnerConfig, *, pilot: bool, selected_frameworks: list[
     ]
 
 
+def incomplete_tasks(
+    tasks: list[dict[str, Any]], config: RunnerConfig, completed: set[str]
+) -> list[dict[str, Any]]:
+    """Return tasks without a completed result for the supplied configuration."""
+    return [task for task in tasks if task_signature(task, config) not in completed]
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=Path("experiments/experiment_config.yaml"))
     parser.add_argument("--pilot", action="store_true", help="run one HTTP pilot at the lowest concurrency per framework")
     parser.add_argument("--resume", action="store_true", help="skip completed tasks with the same configuration signature")
+    parser.add_argument(
+        "--retry-incomplete",
+        action="store_true",
+        help="run only tasks without a completed result under the original config",
+    )
+    parser.add_argument(
+        "--measurement-duration",
+        help="override measurement duration, for example 30s; use with --retry-incomplete to target only unfinished tasks",
+    )
     parser.add_argument("--framework", action="append", choices=["fastapi", "aiohttp", "sanic"])
     parser.add_argument("--dry-run", action="store_true", help="validate the config and print the scheduled task count")
     arguments = parser.parse_args(argv)
@@ -830,6 +846,15 @@ def main(argv: list[str] | None = None) -> int:
     try:
         config = load_config(config_path)
         tasks = build_tasks(config, pilot=arguments.pilot, selected_frameworks=arguments.framework)
+        original_config = config
+        if arguments.measurement_duration:
+            config = RunnerConfig.model_validate(
+                {**config.model_dump(), "measurement_duration": arguments.measurement_duration}
+            )
+        if arguments.retry_incomplete and arguments.pilot:
+            raise ValueError("--retry-incomplete cannot be combined with --pilot")
+        if arguments.measurement_duration and not arguments.retry_incomplete:
+            raise ValueError("--measurement-duration must be combined with --retry-incomplete")
         if arguments.dry_run:
             print(f"Configuration valid; {len(tasks)} tasks before resume filtering.")
             return 0
@@ -841,10 +866,15 @@ def main(argv: list[str] | None = None) -> int:
         with exclusive_lock(project_root / "experiments" / ".runner.lock", config.lock_timeout_seconds):
             recover_interrupted(raw_root, failed_root)
             completed, attempts = load_previous_results(raw_root, failed_root)
+            if arguments.retry_incomplete:
+                tasks = incomplete_tasks(tasks, original_config, completed)
+                arguments.resume = True
             random.Random(config.random_seed).shuffle(tasks)
             host_metadata = collect_host_metadata()
             print(f"Docker: {tool_versions['docker']}; k6: {tool_versions['k6']}")
             print(f"Random seed: {config.random_seed}; scheduled tasks: {len(tasks)}")
+            if arguments.retry_incomplete:
+                print(f"Retrying incomplete tasks with {config.measurement_duration} measurements.")
             outcomes = {"completed": 0, "failed": 0, "skipped": 0}
             try:
                 prepare_database(project_root, environment_for_run(config), config.health_timeout_seconds)
