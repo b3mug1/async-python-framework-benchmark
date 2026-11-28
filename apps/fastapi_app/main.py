@@ -125,4 +125,5 @@ if __name__ == "__main__":
         reload=False,
         access_log=False,
         log_level="warning",
+        timeout_keep_alive=120,
     )

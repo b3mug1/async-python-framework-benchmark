@@ -35,6 +35,9 @@ def create_app(name: str = "benchmark_sanic") -> Sanic:
     application = Sanic(name)
     application.config.REQUEST_MAX_SIZE = MAX_REQUEST_BODY_BYTES
     application.config.ACCESS_LOG = False
+    application.config.KEEP_ALIVE_TIMEOUT = 120
+    application.config.RESPONSE_TIMEOUT = 120
+    application.config.REQUEST_TIMEOUT = 120
     application.ctx.settings = Settings.from_env()
     application.ctx.db_pool = None
 
@@ -107,4 +110,5 @@ if __name__ == "__main__":
         auto_reload=False,
         access_log=False,
         dev=False,
+        backlog=4096,
     )

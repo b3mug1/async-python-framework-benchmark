@@ -9,7 +9,7 @@ export function makeOptions() {
         executor: "constant-vus",
         vus: Number(__ENV.VUS || 1),
         duration: __ENV.DURATION || "60s",
-        gracefulStop: "5s",
+        gracefulStop: __ENV.GRACEFUL_STOP || "120s",
       },
     },
     discardResponseBodies: false,
