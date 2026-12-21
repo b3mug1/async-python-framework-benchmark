@@ -17,3 +17,4 @@ results/figures/*
 !results/figures/.gitkeep
 results/*.log
 experiments/.runner.lock
+results_control/

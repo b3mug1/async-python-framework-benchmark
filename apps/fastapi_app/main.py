@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 from contextlib import asynccontextmanager
 from typing import AsyncIterator
 
@@ -11,6 +10,7 @@ from fastapi import FastAPI, Request, Response
 
 from apps.shared.config import Settings
 from apps.shared.database import BENCHMARK_ITEM_ID, create_pool, fetch_benchmark_item
+from apps.shared.runtime import RUNTIME_PATH, run_uvicorn, runtime_payload
 from apps.shared.workloads import (
     DATABASE_NOT_FOUND_PAYLOAD,
     DATABASE_UNAVAILABLE_PAYLOAD,
@@ -74,6 +74,10 @@ def create_app() -> FastAPI:
     async def health() -> Response:
         return _response(HEALTH_PAYLOAD)
 
+    @application.get(RUNTIME_PATH)
+    async def runtime() -> Response:
+        return _response(runtime_payload())
+
     @application.get("/benchmark/http")
     async def benchmark_http() -> Response:
         return _response(HTTP_PAYLOAD)
@@ -115,15 +119,4 @@ app = create_app()
 
 
 if __name__ == "__main__":
-    import uvicorn
-
-    uvicorn.run(
-        "apps.fastapi_app.main:app",
-        host=os.getenv("HOST", "0.0.0.0"),
-        port=int(os.getenv("PORT", "8000")),
-        workers=1,
-        reload=False,
-        access_log=False,
-        log_level="warning",
-        timeout_keep_alive=120,
-    )
+    run_uvicorn("apps.fastapi_app.main:app")

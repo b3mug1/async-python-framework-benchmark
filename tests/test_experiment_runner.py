@@ -236,6 +236,7 @@ def test_successful_runner_attempt_saves_unique_results(tmp_path: Path, monkeypa
     monkeypatch.setattr(runner, "run_command", fake_command)
     monkeypatch.setattr(runner, "run_monitored_k6", fake_k6)
     monkeypatch.setattr(runner, "wait_for_health", lambda *_: None)
+    monkeypatch.setattr(runner, "read_runtime", lambda *_: {"event_loop": "uvloop", "event_loop_class": "uvloop.Loop"})
     monkeypatch.setattr(runner, "framework_container_id", lambda *_: "app-id")
     monkeypatch.setattr(runner, "database_container_id", lambda *_: "db-id")
     monkeypatch.setattr(runner, "ResourceMonitor", FakeMonitor)
@@ -288,3 +289,46 @@ def test_completed_results_are_never_overwritten_on_resume(tmp_path: Path) -> No
     )
     assert len(signature) == 64
     assert signature != changed_signature
+
+
+def test_control_config_schedules_every_stack() -> None:
+    config = runner.load_config(Path(__file__).parents[1] / "experiments" / "control_config.yaml")
+    assert set(config.frameworks) == set(runner.STACKS)
+    assert config.results_root == "results_control"
+    tasks = runner.build_tasks(config, pilot=False, selected_frameworks=None)
+    assert len(tasks) == 6 * 3 * 3 * 5
+
+
+def test_each_control_stack_changes_exactly_one_factor() -> None:
+    baselines = {spec["base_framework"]: spec for spec in runner.STACKS.values() if spec["role"] == "baseline"}
+    for stack, spec in runner.STACKS.items():
+        if spec["role"] != "control":
+            continue
+        baseline = baselines[spec["base_framework"]]
+        changed = [factor for factor in ("server", "event_loop") if spec[factor] != baseline[factor]]
+        assert len(changed) == 1, stack
+
+
+def test_every_stack_has_a_compose_service_and_metadata_packages() -> None:
+    import yaml
+
+    from experiments.metadata import FRAMEWORK_PACKAGES
+
+    compose = yaml.safe_load((Path(__file__).parents[1] / "docker-compose.yml").read_text(encoding="utf-8"))
+    services = compose["services"]
+    for stack, spec in runner.STACKS.items():
+        assert services[stack]["profiles"] == [stack]
+        assert spec["base_framework"] in FRAMEWORK_PACKAGES[stack]
+        environment = services[stack]["environment"]
+        if spec["role"] == "control":
+            assert environment.get("EVENT_LOOP") or environment.get("APP_SERVER"), stack
+        else:
+            assert "EVENT_LOOP" not in environment and "APP_SERVER" not in environment
+
+
+def test_runtime_mismatch_rejects_the_run() -> None:
+    runner.verify_runtime("aiohttp_uvloop", {"event_loop": "uvloop"})
+    with pytest.raises(RuntimeError, match="must run on uvloop"):
+        runner.verify_runtime("aiohttp_uvloop", {"event_loop": "asyncio"})
+    with pytest.raises(RuntimeError):
+        runner.verify_runtime("fastapi_asyncio", {"event_loop": "uvloop"})

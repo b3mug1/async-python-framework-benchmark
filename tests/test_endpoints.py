@@ -151,3 +151,48 @@ async def test_all_frameworks_return_equivalent_payloads() -> None:
                 await request("GET", "/benchmark/cpu"),
             ]
     assert outcomes["fastapi"] == outcomes["aiohttp"] == outcomes["sanic"]
+
+
+@pytest.mark.parametrize("framework", FRAMEWORKS)
+async def test_runtime_endpoint_reports_the_serving_event_loop(framework: Framework) -> None:
+    async with open_client(framework) as request:
+        status, runtime = await request("GET", "/runtime")
+    assert status == 200
+    # The test clients run on the standard asyncio loop.
+    assert runtime["event_loop"] == "asyncio"
+    assert runtime["event_loop_class"].startswith("asyncio.")
+
+
+def test_runtime_settings_reject_unknown_values(monkeypatch: pytest.MonkeyPatch) -> None:
+    from apps.shared import runtime
+
+    monkeypatch.setenv("EVENT_LOOP", "trio")
+    with pytest.raises(ValueError):
+        runtime.event_loop_choice()
+    monkeypatch.setenv("APP_SERVER", "gunicorn")
+    with pytest.raises(ValueError):
+        runtime.server_choice()
+
+
+def test_aiohttp_refuses_an_asgi_server(monkeypatch: pytest.MonkeyPatch) -> None:
+    from apps.aiohttp_app import main as aiohttp_main
+
+    monkeypatch.setenv("APP_SERVER", "uvicorn")
+    with pytest.raises(ValueError, match="not an ASGI application"):
+        aiohttp_main.main()
+
+
+def test_sanic_event_loop_override_sets_use_uvloop(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("EVENT_LOOP", "asyncio")
+    app = create_sanic_app(f"test_sanic_{uuid.uuid4().hex}")
+    assert app.config.USE_UVLOOP is False
+
+
+def test_sanic_uvicorn_entry_point_passes_the_app_object(monkeypatch: pytest.MonkeyPatch) -> None:
+    from apps.sanic_app import main as sanic_main
+
+    started: list[Any] = []
+    monkeypatch.setenv("APP_SERVER", "uvicorn")
+    monkeypatch.setattr(sanic_main, "run_uvicorn", started.append)
+    sanic_main.main()
+    assert started == [sanic_main.app]

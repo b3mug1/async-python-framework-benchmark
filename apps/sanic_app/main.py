@@ -12,6 +12,7 @@ from sanic.response import raw
 
 from apps.shared.config import Settings
 from apps.shared.database import BENCHMARK_ITEM_ID, create_pool, fetch_benchmark_item
+from apps.shared.runtime import RUNTIME_PATH, event_loop_choice, run_uvicorn, runtime_payload, server_choice
 from apps.shared.workloads import (
     DATABASE_NOT_FOUND_PAYLOAD,
     DATABASE_UNAVAILABLE_PAYLOAD,
@@ -38,6 +39,9 @@ def create_app(name: str = "benchmark_sanic") -> Sanic:
     application.config.KEEP_ALIVE_TIMEOUT = 120
     application.config.RESPONSE_TIMEOUT = 120
     application.config.REQUEST_TIMEOUT = 120
+    loop_choice = event_loop_choice()
+    if loop_choice is not None:
+        application.config.USE_UVLOOP = loop_choice == "uvloop"
     application.ctx.settings = Settings.from_env()
     application.ctx.db_pool = None
 
@@ -64,6 +68,10 @@ def create_app(name: str = "benchmark_sanic") -> Sanic:
     @application.get("/health")
     async def health(_: Request) -> Any:
         return _response(HEALTH_PAYLOAD)
+
+    @application.get(RUNTIME_PATH)
+    async def runtime(_: Request) -> Any:
+        return _response(runtime_payload())
 
     @application.get("/benchmark/http")
     async def benchmark_http(_: Request) -> Any:
@@ -102,7 +110,12 @@ def create_app(name: str = "benchmark_sanic") -> Sanic:
 app = create_app()
 
 
-if __name__ == "__main__":
+def main() -> None:
+    if server_choice() == "uvicorn":
+        # Pass the object, not an import string: re-importing the module would
+        # register a second Sanic app under the same name.
+        run_uvicorn(app)
+        return
     app.run(
         host=os.getenv("HOST", "0.0.0.0"),
         port=int(os.getenv("PORT", "8000")),
@@ -112,3 +125,7 @@ if __name__ == "__main__":
         dev=False,
         backlog=4096,
     )
+
+
+if __name__ == "__main__":
+    main()

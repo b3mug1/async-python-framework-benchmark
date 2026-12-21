@@ -39,7 +39,10 @@ from experiments.metadata import (
 )
 from experiments.monitor import ResourceMonitor
 
-Framework = Literal["fastapi", "aiohttp", "sanic"]
+# A "framework" value is a deployment stack: a Docker Compose service whose
+# framework, HTTP server and event loop are fixed. The first three are the
+# documented default stacks; the control stacks each change one factor.
+Framework = Literal["fastapi", "aiohttp", "sanic", "fastapi_asyncio", "aiohttp_uvloop", "sanic_uvicorn"]
 Workload = Literal["http", "json", "io_bound", "database", "cpu_bound"]
 SCRIPT_BY_WORKLOAD = {
     "http": "http.js",
@@ -48,10 +51,25 @@ SCRIPT_BY_WORKLOAD = {
     "database": "database.js",
     "cpu_bound": "cpu_bound.js",
 }
+STACKS: dict[str, dict[str, str]] = {
+    "fastapi": {"base_framework": "fastapi", "server": "uvicorn", "event_loop": "uvloop", "role": "baseline"},
+    "aiohttp": {"base_framework": "aiohttp", "server": "aiohttp.web.run_app", "event_loop": "asyncio", "role": "baseline"},
+    "sanic": {"base_framework": "sanic", "server": "Sanic native server", "event_loop": "uvloop", "role": "baseline"},
+    "fastapi_asyncio": {"base_framework": "fastapi", "server": "uvicorn", "event_loop": "asyncio", "role": "control"},
+    "aiohttp_uvloop": {"base_framework": "aiohttp", "server": "aiohttp.web.run_app", "event_loop": "uvloop", "role": "control"},
+    "sanic_uvicorn": {"base_framework": "sanic", "server": "uvicorn", "event_loop": "uvloop", "role": "control"},
+}
 SERVER_CONFIG = {
-    "fastapi": {"server": "uvicorn", "workers": 1, "reload": False, "access_log": False},
-    "aiohttp": {"server": "aiohttp.web.run_app", "workers": 1, "reload": False, "access_log": False},
-    "sanic": {"server": "Sanic native server", "workers": 1, "reload": False, "access_log": False},
+    stack: {
+        "server": spec["server"],
+        "event_loop": spec["event_loop"],
+        "base_framework": spec["base_framework"],
+        "stack_role": spec["role"],
+        "workers": 1,
+        "reload": False,
+        "access_log": False,
+    }
+    for stack, spec in STACKS.items()
 }
 
 
@@ -319,6 +337,26 @@ def wait_for_health(base_url: str, timeout_seconds: int) -> None:
             last_error = f"{type(exc).__name__}: {exc}"
         time.sleep(1)
     raise TimeoutError(f"Application health check timed out: {last_error}")
+
+
+def read_runtime(base_url: str) -> dict[str, Any]:
+    """Return the event loop the application reports for a live request."""
+    try:
+        with urllib.request.urlopen(f"{base_url}/runtime", timeout=5) as response:
+            payload = json.loads(response.read())
+    except (OSError, urllib.error.URLError, json.JSONDecodeError) as exc:
+        raise RuntimeError(f"Could not read application runtime: {type(exc).__name__}: {exc}") from exc
+    if not isinstance(payload, dict) or "event_loop" not in payload:
+        raise RuntimeError(f"Unexpected runtime response: {payload!r}")
+    return payload
+
+
+def verify_runtime(stack: str, runtime: dict[str, Any]) -> None:
+    expected = STACKS[stack]["event_loop"]
+    if runtime.get("event_loop") != expected:
+        raise RuntimeError(
+            f"Stack {stack} must run on {expected}, but the application reports {runtime.get('event_loop')!r}"
+        )
 
 
 def task_signature(task: dict[str, Any], config: RunnerConfig) -> str:
@@ -648,8 +686,10 @@ def run_one_task(
             metadata["application"] = parse_application_metadata(app_info.stdout or "")
             metadata["python_version"] = metadata["application"]["python_version"]
             metadata["dependency_versions"] = metadata["application"]["dependency_versions"]
-            metadata["framework_version"] = metadata["dependency_versions"][service]
+            metadata["framework_version"] = metadata["dependency_versions"][STACKS[service]["base_framework"]]
+            metadata["runtime"] = read_runtime(config.base_url)
             write_json(experiment_dir / "metadata.json", metadata)
+            verify_runtime(service, metadata["runtime"])
 
             script = project_root / "benchmarks" / SCRIPT_BY_WORKLOAD[task["workload"]]
             warmup_summary = experiment_dir / "warmup_summary.json"
@@ -838,7 +878,7 @@ def main(argv: list[str] | None = None) -> int:
         "--measurement-duration",
         help="override measurement duration, for example 30s; use with --retry-incomplete to target only unfinished tasks",
     )
-    parser.add_argument("--framework", action="append", choices=["fastapi", "aiohttp", "sanic"])
+    parser.add_argument("--framework", action="append", choices=list(STACKS), help="stack to run (repeatable)")
     parser.add_argument("--dry-run", action="store_true", help="validate the config and print the scheduled task count")
     arguments = parser.parse_args(argv)
     project_root = Path(__file__).resolve().parents[1]

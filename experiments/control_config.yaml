@@ -1,0 +1,25 @@
+# Control experiment: separates framework, HTTP server and event-loop effects.
+# Baseline stacks are rerun alongside the control stacks so every comparison
+# comes from the same randomized campaign. Results go to results_control/.
+random_seed: 20261221
+base_url: http://127.0.0.1:8000
+app_port: 8000
+warmup_duration: 15s
+measurement_duration: 60s
+repetitions: 5
+concurrency: [1, 50, 200]
+frameworks: [fastapi, aiohttp, sanic, fastapi_asyncio, aiohttp_uvloop, sanic_uvicorn]
+workloads: [http, json, database]
+health_timeout_seconds: 90
+process_timeout_seconds: 600
+resource_interval_seconds: 1
+lock_timeout_seconds: 0
+load_generator_saturation_threshold_percent: 90
+host_saturation_threshold_percent: 95
+results_root: results_control
+container_cpu_limit: 2.0
+container_memory_limit_bytes: 1073741824
+db_pool_min_size: 5
+db_pool_max_size: 20
+io_delay_ms: 50
+cpu_iterations: 250000

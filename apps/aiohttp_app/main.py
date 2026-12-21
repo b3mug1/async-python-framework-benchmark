@@ -10,6 +10,7 @@ from aiohttp import web
 
 from apps.shared.config import Settings
 from apps.shared.database import BENCHMARK_ITEM_ID, create_pool, fetch_benchmark_item
+from apps.shared.runtime import RUNTIME_PATH, event_loop_choice, runtime_payload, server_choice
 from apps.shared.workloads import (
     DATABASE_NOT_FOUND_PAYLOAD,
     DATABASE_UNAVAILABLE_PAYLOAD,
@@ -56,6 +57,10 @@ async def health(_: web.Request) -> web.Response:
     return _response(HEALTH_PAYLOAD)
 
 
+async def runtime(_: web.Request) -> web.Response:
+    return _response(runtime_payload())
+
+
 async def benchmark_http(_: web.Request) -> web.Response:
     return _response(HTTP_PAYLOAD)
 
@@ -99,6 +104,7 @@ def create_app() -> web.Application:
     application.add_routes(
         [
             web.get("/health", health),
+            web.get(RUNTIME_PATH, runtime),
             web.get("/benchmark/http", benchmark_http),
             web.post("/benchmark/json", benchmark_json),
             web.get("/benchmark/io", benchmark_io),
@@ -112,11 +118,23 @@ def create_app() -> web.Application:
 app = create_app()
 
 
-if __name__ == "__main__":
+def main() -> None:
+    if server_choice() != "native":
+        raise ValueError("aiohttp is not an ASGI application; APP_SERVER must be unset or 'native'")
+    loop = None
+    if event_loop_choice() == "uvloop":
+        import uvloop
+
+        loop = uvloop.new_event_loop()
     web.run_app(
         app,
         host=os.getenv("HOST", "0.0.0.0"),
         port=int(os.getenv("PORT", "8000")),
         access_log=None,
         print=None,
+        loop=loop,
     )
+
+
+if __name__ == "__main__":
+    main()

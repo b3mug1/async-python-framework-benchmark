@@ -85,5 +85,74 @@ services:
       retries: 30
       start_period: 5s
 
+  # Control stacks: each changes exactly one factor of a baseline stack.
+  # The runner reads /runtime after start-up and rejects a run whose event loop
+  # differs from the one declared for the stack.
+  fastapi_asyncio:
+    profiles: ["fastapi_asyncio"]
+    build:
+      context: .
+      dockerfile: apps/fastapi_app/Dockerfile
+    environment:
+      <<: *app-environment
+      EVENT_LOOP: asyncio
+    ports:
+      - "127.0.0.1:${APP_PORT:-8000}:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    cpus: "${APP_CPU_LIMIT:-2.0}"
+    mem_limit: "${APP_MEMORY_LIMIT_BYTES:-1073741824}b"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+
+  aiohttp_uvloop:
+    profiles: ["aiohttp_uvloop"]
+    build:
+      context: .
+      dockerfile: apps/aiohttp_app/Dockerfile
+    environment:
+      <<: *app-environment
+      EVENT_LOOP: uvloop
+    ports:
+      - "127.0.0.1:${APP_PORT:-8000}:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    cpus: "${APP_CPU_LIMIT:-2.0}"
+    mem_limit: "${APP_MEMORY_LIMIT_BYTES:-1073741824}b"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+
+  sanic_uvicorn:
+    profiles: ["sanic_uvicorn"]
+    build:
+      context: .
+      dockerfile: apps/sanic_app/Dockerfile
+    environment:
+      <<: *app-environment
+      APP_SERVER: uvicorn
+    ports:
+      - "127.0.0.1:${APP_PORT:-8000}:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    cpus: "${APP_CPU_LIMIT:-2.0}"
+    mem_limit: "${APP_MEMORY_LIMIT_BYTES:-1073741824}b"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+
 volumes:
   benchmark-postgres:

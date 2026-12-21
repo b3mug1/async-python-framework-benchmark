@@ -17,6 +17,9 @@ FRAMEWORK_PACKAGES = {
     "fastapi": ["fastapi", "starlette", "uvicorn"],
     "aiohttp": ["aiohttp"],
     "sanic": ["sanic", "sanic-routing"],
+    "fastapi_asyncio": ["fastapi", "starlette", "uvicorn"],
+    "aiohttp_uvloop": ["aiohttp", "uvloop"],
+    "sanic_uvicorn": ["sanic", "sanic-routing", "uvicorn"],
 }
 SHARED_PACKAGES = ["asyncpg", "pydantic"]
 HOST_PACKAGES = ["psutil", "PyYAML", "pandas", "numpy", "matplotlib", "scipy", "pytest"]

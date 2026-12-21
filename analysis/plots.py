@@ -15,8 +15,16 @@ import pandas as pd
 from scipy import stats
 from matplotlib.lines import Line2D
 
-FRAMEWORKS = ["fastapi", "aiohttp", "sanic"]
-COLORS = {"fastapi": "#2364AA", "aiohttp": "#F28E2B", "sanic": "#2A9D66"}
+# Baseline stacks first, then the control stacks (one changed factor each).
+FRAMEWORKS = ["fastapi", "aiohttp", "sanic", "fastapi_asyncio", "aiohttp_uvloop", "sanic_uvicorn"]
+COLORS = {
+    "fastapi": "#2364AA",
+    "aiohttp": "#F28E2B",
+    "sanic": "#2A9D66",
+    "fastapi_asyncio": "#7FA7D6",
+    "aiohttp_uvloop": "#B5651D",
+    "sanic_uvicorn": "#8CCFA8",
+}
 WORKLOAD_COLORS = {
     "http": "#264653",
     "json": "#2A9D8F",
@@ -25,7 +33,20 @@ WORKLOAD_COLORS = {
     "cpu_bound": "#E76F51",
 }
 WORKLOADS = ["http", "json", "io_bound", "database", "cpu_bound"]
-MARKERS = {"fastapi": "o", "aiohttp": "s", "sanic": "^"}
+MARKERS = {
+    "fastapi": "o",
+    "aiohttp": "s",
+    "sanic": "^",
+    "fastapi_asyncio": "P",
+    "aiohttp_uvloop": "D",
+    "sanic_uvicorn": "v",
+}
+
+
+def frameworks_in(frame: pd.DataFrame) -> list[str]:
+    """Stacks present in the data, in the fixed plotting order."""
+    present = set(frame["framework"].dropna().unique()) if "framework" in frame else set()
+    return [framework for framework in FRAMEWORKS if framework in present]
 
 
 def mean_ci(values: pd.Series) -> tuple[float, float, float]:
@@ -94,7 +115,7 @@ def workload_panel_figure(
         axis = axes_flat[index]
         subset = frame[frame["workload"] == workload]
         plotted = False
-        for framework in FRAMEWORKS:
+        for framework in frameworks_in(frame):
             group = subset[subset["framework"] == framework]
             points = []
             for concurrency in sorted(group["concurrency_vus"].dropna().unique()):
@@ -169,8 +190,8 @@ def resource_figure(
             continue
         chosen_concurrency = max(concurrency_levels)
         subset = subset[subset["concurrency_vus"] == chosen_concurrency]
-        centers = np.arange(len(FRAMEWORKS), dtype=float)
-        for pos, framework in enumerate(FRAMEWORKS):
+        centers = np.arange(len(frameworks_in(frame)), dtype=float)
+        for pos, framework in enumerate(frameworks_in(frame)):
             group = subset[subset["framework"] == framework]
             mean, lower, upper = mean_ci(group[metric])
             if np.isnan(mean):
@@ -178,7 +199,7 @@ def resource_figure(
             axis.bar(pos, mean, color=COLORS[framework], width=0.62, label=framework)
             if np.isfinite(lower) and np.isfinite(upper):
                 axis.errorbar(pos, mean, yerr=[[mean - lower], [upper - mean]], color="black", capsize=4)
-        axis.set_xticks(centers, FRAMEWORKS, rotation=15)
+        axis.set_xticks(centers, frameworks_in(frame), rotation=15)
         axis.set_title(f"{workload.replace('_', ' ').title()} ({chosen_concurrency} VUs)")
         axis.set_ylabel(ylabel)
         axis.grid(axis="y", alpha=0.25)
@@ -199,7 +220,7 @@ def relative_throughput_figure(frame: pd.DataFrame, output_root: Path) -> None:
         axis = axes_flat[index]
         subset = frame[frame["workload"] == workload]
         plotted = False
-        for framework in FRAMEWORKS:
+        for framework in frameworks_in(frame):
             group = subset[subset["framework"] == framework]
             points = []
             for concurrency in sorted(group["concurrency_vus"].dropna().unique()):
@@ -250,7 +271,7 @@ def tradeoff_figure(frame: pd.DataFrame, output_root: Path) -> None:
     figure, axis = plt.subplots(figsize=(10, 7))
     for workload in WORKLOADS:
         subset = frame[frame["workload"] == workload]
-        for framework in FRAMEWORKS:
+        for framework in frameworks_in(frame):
             group = subset[subset["framework"] == framework]
             axis.scatter(
                 group["p95_latency_ms"],
@@ -266,7 +287,7 @@ def tradeoff_figure(frame: pd.DataFrame, output_root: Path) -> None:
     ]
     framework_handles = [
         Line2D([0], [0], marker=MARKERS[f], color="#444444", linestyle="None", label=f, markersize=7)
-        for f in FRAMEWORKS
+        for f in frameworks_in(frame)
     ]
     first_legend = axis.legend(handles=workload_handles, title="Workload", loc="best")
     axis.add_artist(first_legend)
